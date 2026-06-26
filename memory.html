@@ -1,0 +1,241 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>기억력 카드 · 미니 게임 모음</title>
+<link rel="stylesheet" href="style.css">
+<style>
+  .controls {
+    display: flex;
+    gap: 8px;
+    justify-content: center;
+    flex-wrap: wrap;
+    margin-bottom: 16px;
+  }
+  .hud {
+    display: flex;
+    gap: 12px;
+    justify-content: center;
+    margin-bottom: 18px;
+    flex-wrap: wrap;
+  }
+  #board {
+    display: grid;
+    gap: 10px;
+    margin: 0 auto;
+    width: max-content;
+    max-width: 100%;
+  }
+  .card {
+    width: var(--card-size, 84px);
+    height: var(--card-size, 84px);
+    perspective: 700px;
+    cursor: pointer;
+    background: none;
+    border: none;
+    padding: 0;
+  }
+  .card-inner {
+    position: relative;
+    width: 100%;
+    height: 100%;
+    transition: transform 0.4s cubic-bezier(.4,.2,.2,1);
+    transform-style: preserve-3d;
+  }
+  .card.flipped .card-inner,
+  .card.matched .card-inner { transform: rotateY(180deg); }
+  .face {
+    position: absolute;
+    inset: 0;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    border-radius: 14px;
+    backface-visibility: hidden;
+    -webkit-backface-visibility: hidden;
+    font-size: clamp(28px, 7vw, 42px);
+  }
+  .face.front {
+    background: linear-gradient(135deg, var(--accent), var(--accent-2));
+    box-shadow: var(--shadow-sm);
+  }
+  .face.front::after {
+    content: "?";
+    color: rgba(255,255,255,0.85);
+    font-size: 30px;
+    font-weight: 800;
+  }
+  .face.back {
+    background: var(--surface-2);
+    border: 1px solid var(--border);
+    transform: rotateY(180deg);
+  }
+  .card.matched .face.back {
+    background: rgba(129, 199, 132, 0.22);
+    border-color: #81c784;
+  }
+  .card.matched { cursor: default; animation: pop 0.3s ease; }
+  @keyframes pop {
+    50% { transform: scale(1.06); }
+  }
+  .status { margin-top: 18px; text-align: center; font-weight: 700; min-height: 24px; font-size: 16px; }
+  .win-msg { color: #81c784; }
+</style>
+</head>
+<body>
+  <header class="app-header">
+    <h1>🃏 기억력 카드</h1>
+    <a class="back-link" href="index.html">← 메뉴로</a>
+  </header>
+
+  <div class="panel">
+    <div class="controls">
+      <button class="btn active" data-level="easy">쉬움 4×4</button>
+      <button class="btn" data-level="medium">보통 4×6</button>
+      <button class="btn" data-level="hard">어려움 6×6</button>
+    </div>
+    <div class="hud">
+      <div class="chip"><span class="label">시도</span><span class="value" id="moves">0</span></div>
+      <div class="chip"><span class="label">시간</span><span class="value" id="time">0</span></div>
+      <div class="chip"><span class="label">짝</span><span class="value" id="pairs">0/0</span></div>
+    </div>
+    <div id="board"></div>
+    <div class="status" id="status"></div>
+  </div>
+  <p class="footer-hint">카드를 클릭해 두 장을 뒤집고, 같은 그림의 짝을 모두 찾으세요.</p>
+
+<script>
+const LEVELS = {
+  easy:   { cols: 4, rows: 4, size: 88 },
+  medium: { cols: 6, rows: 4, size: 78 },
+  hard:   { cols: 6, rows: 6, size: 68 },
+};
+const SYMBOLS = ['🍎','🍌','🍇','🍓','🍑','🍒','🥝','🍍','🥥','🍉','🍋','🍊','🫐','🥕','🌽','🍄','🌶️','🥑'];
+
+let config = LEVELS.easy;
+let firstCard = null;
+let lock = false;
+let moves = 0;
+let matched = 0;
+let totalPairs = 0;
+let timer = 0;
+let timerId = null;
+let started = false;
+
+const boardEl = document.getElementById('board');
+const movesEl = document.getElementById('moves');
+const timeEl = document.getElementById('time');
+const pairsEl = document.getElementById('pairs');
+const statusEl = document.getElementById('status');
+
+function shuffle(arr) {
+  for (let i = arr.length - 1; i > 0; i--) {
+    const j = Math.floor(Math.random() * (i + 1));
+    [arr[i], arr[j]] = [arr[j], arr[i]];
+  }
+  return arr;
+}
+
+function startTimer() {
+  if (timerId) return;
+  timerId = setInterval(() => { timer++; timeEl.textContent = timer; }, 1000);
+}
+function stopTimer() { clearInterval(timerId); timerId = null; }
+
+function init() {
+  stopTimer();
+  firstCard = null;
+  lock = false;
+  moves = 0;
+  matched = 0;
+  timer = 0;
+  started = false;
+  totalPairs = (config.cols * config.rows) / 2;
+
+  movesEl.textContent = '0';
+  timeEl.textContent = '0';
+  pairsEl.textContent = `0/${totalPairs}`;
+  statusEl.textContent = '';
+  statusEl.className = 'status';
+
+  // 심볼 쌍 생성 + 셔플
+  const picked = shuffle([...SYMBOLS]).slice(0, totalPairs);
+  const deck = shuffle([...picked, ...picked]);
+
+  boardEl.style.setProperty('--card-size', config.size + 'px');
+  boardEl.style.gridTemplateColumns = `repeat(${config.cols}, ${config.size}px)`;
+  boardEl.innerHTML = '';
+
+  deck.forEach(sym => {
+    const card = document.createElement('button');
+    card.className = 'card';
+    card.dataset.symbol = sym;
+    card.innerHTML = `
+      <div class="card-inner">
+        <div class="face front"></div>
+        <div class="face back">${sym}</div>
+      </div>
+    `;
+    card.addEventListener('click', () => onFlip(card));
+    boardEl.appendChild(card);
+  });
+}
+
+function onFlip(card) {
+  if (lock) return;
+  if (card.classList.contains('flipped') || card.classList.contains('matched')) return;
+
+  if (!started) { started = true; startTimer(); }
+
+  card.classList.add('flipped');
+
+  if (!firstCard) {
+    firstCard = card;
+    return;
+  }
+
+  // 두 번째 카드
+  moves++;
+  movesEl.textContent = moves;
+
+  if (firstCard.dataset.symbol === card.dataset.symbol) {
+    // 매칭 성공
+    firstCard.classList.add('matched');
+    card.classList.add('matched');
+    firstCard = null;
+    matched++;
+    pairsEl.textContent = `${matched}/${totalPairs}`;
+    if (matched === totalPairs) winGame();
+  } else {
+    // 불일치 → 잠깐 후 닫기
+    lock = true;
+    const a = firstCard, b = card;
+    firstCard = null;
+    setTimeout(() => {
+      a.classList.remove('flipped');
+      b.classList.remove('flipped');
+      lock = false;
+    }, 750);
+  }
+}
+
+function winGame() {
+  stopTimer();
+  statusEl.textContent = `🎉 클리어! ${moves}번 시도 · ${timer}초`;
+  statusEl.className = 'status win-msg';
+}
+
+document.querySelectorAll('.controls button').forEach(btn => {
+  btn.addEventListener('click', () => {
+    document.querySelectorAll('.controls button').forEach(b => b.classList.remove('active'));
+    btn.classList.add('active');
+    config = LEVELS[btn.dataset.level];
+    init();
+  });
+});
+
+init();
+</script>
+</body>
+</html>
